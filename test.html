@@ -1,0 +1,563 @@
+'<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Photo Manhunt</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+      --success: #22c55e;
+      --warn: #f59e0b;
+    }
+
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 540px;
+      background: var(--card);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+    }
+
+    h1 { margin: 0 0 6px; font-size: 1.6rem; }
+    .subtitle { margin: 0 0 16px; color: var(--muted); font-size: 0.92rem; }
+
+    .timer-config {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+
+    .timer-config-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+      font-size: 0.88rem;
+    }
+
+    .timer-config-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    input[type="number"] {
+      width: 72px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: #0f172a;
+      color: var(--text);
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .hud {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .stat {
+      background: rgba(15, 23, 42, 0.7);
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.15);
+    }
+
+    .stat.photo-stat {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.08);
+    }
+
+    .stat-label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-value { font-size: 1.2rem; font-weight: 700; margin-top: 4px; }
+    .photo-value { color: var(--warn); }
+
+    .target-box {
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+      text-align: center;
+    }
+
+    .target-item { font-size: 1.5rem; font-weight: 800; color: var(--accent); margin-top: 4px; }
+
+    .meter-wrap {
+      margin-bottom: 14px;
+    }
+
+    .meter-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      margin-bottom: 6px;
+    }
+
+    .meter-bar {
+      height: 12px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .meter-fill {
+      height: 100%;
+      width: 100%;
+      background: var(--danger);
+      transition: width 0.25s linear;
+    }
+
+    .media-box {
+      position: relative;
+      background: #020617;
+      border-radius: 12px;
+      overflow: hidden;
+      aspect-ratio: 4 / 3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 14px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    video, canvas, img.preview {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+
+    .photo-overlay {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(245, 158, 11, 0.6);
+      color: var(--warn);
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      display: none;
+    }
+
+    .placeholder {
+      color: var(--muted);
+      padding: 16px;
+      text-align: center;
+      font-size: 0.9rem;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    button {
+      flex: 1;
+      min-width: 120px;
+      padding: 12px 14px;
+      border: none;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-start { background: var(--accent); color: #082f49; }
+    .btn-snap { background: var(--success); color: #052e16; }
+    .btn-skip { background: #334155; color: var(--text); }
+
+    .status {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 10px;
+      font-weight: 600;
+      text-align: center;
+      display: none;
+    }
+
+    .status.win { display: block; background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .status.lose { display: block; background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Photo Manhunt</h1>
+    <p class="subtitle">Set your find time (1–60 min), get the item or spot, and take the photo before time or the hunter gets you!</p>
+
+    <div class="timer-config">
+      <div class="timer-config-top">
+        <label for="findMinutesRange"><strong>Find Timer</strong> (1–60 minutes)</label>
+        <span id="findMinutesPreview">1 min (60s)</span>
+      </div>
+      <div class="timer-config-controls">
+        <input type="range" id="findMinutesRange" min="1" max="60" value="1" />
+        <input type="number" id="findMinutesInput" min="1" max="60" value="1" aria-label="Find timer in minutes" />
+      </div>
+    </div>
+
+    <div class="hud">
+      <div class="stat">
+        <div class="stat-label">Find Time</div>
+        <div class="stat-value" id="timeLeft">01:00</div>
+      </div>
+      <div class="stat photo-stat">
+        <div class="stat-label">Photo Timer</div>
+        <div class="stat-value photo-value" id="photoTimeLeft">12s</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Score</div>
+        <div class="stat-value" id="score">0</div>
+      </div>
+    </div>
+
+    <div class="target-box">
+      <div class="stat-label">Find & Photograph</div>
+      <div class="target-item" id="targetItem">Press "Start Round"</div>
+    </div>
+
+    <div class="meter-wrap">
+      <div class="meter-header">
+        <span>Hunter Distance</span>
+        <span id="hunterDistLabel">Safe</span>
+      </div>
+      <div class="meter-bar">
+        <div class="meter-fill" id="hunterBar"></div>
+      </div>
+    </div>
+
+    <div class="media-box">
+      <div class="photo-overlay" id="photoOverlay">Snap in 12s</div>
+      <div class="placeholder" id="placeholder">Camera will turn on when you start a round.</div>
+      <video id="video" autoplay playsinline></video>
+      <canvas id="canvas"></canvas>
+      <img id="preview" class="preview" alt="Captured item" />
+    </div>
+
+    <div class="controls">
+      <button class="btn-start" id="startBtn">Start Round</button>
+      <button class="btn-snap" id="snapBtn" disabled>Take Photo</button>
+      <button class="btn-skip" id="rerollBtn" disabled>New Item (-1 pt)</button>
+    </div>
+
+    <div class="status" id="statusBox"></div>
+  </div>
+
+  <script>
+    const ITEMS = [
+      "A drinking mug or cup",
+      "A book or notebook",
+      "A spoon or fork",
+      "A pillow or cushion",
+      "A water bottle",
+      "A backpack or bag",
+      "A pen or pencil",
+      "A pair of scissors",
+      "A stapler or tape dispenser",
+      "A phone charger or cable",
+      "A wall clock or desk clock",
+      "A potted plant or leaf",
+      "A remote control",
+      "A key or keychain",
+      "A mirror or reflective surface",
+      "A door handle or doorknob",
+      "A light switch",
+      "A tissue box or paper towel roll",
+      "A bowl or plate",
+      "A cutting board",
+      "A toothpaste tube or toothbrush",
+      "A hairbrush or comb",
+      "A coin or small bill",
+      "A hanger",
+      "A calendar or sticky note",
+      "A flashlight or small lamp",
+      "A binder or folder",
+      "A lunchbox or container",
+      "A coaster or placemat",
+      "A small toy or game piece",
+      "A box of cereal",
+      "A carton of eggs",
+      "A loaf of bread",
+      "A jar of peanut butter or jam",
+      "A bag of pasta or rice",
+      "A can of soup or beans",
+      "A bag of chips or pretzels",
+      "A carton of milk or juice",
+      "A bag of apples or oranges",
+      "A box of crackers or cookies",
+      "Sitting on a chair",
+      "Standing beside a table or desk",
+      "Next to a bookshelf or shelf",
+      "Sitting on a sofa or couch",
+      "Sitting on a bench or stool",
+      "Beside a bed or mattress",
+      "Next to a cabinet or dresser",
+      "Sitting at a dining table or counter",
+      "Beside a coffee table or side table",
+      "Next to a rocking chair or patio chair",
+      "Sitting on a swing",
+      "Standing by a slide",
+      "Next to a seesaw or teeter-totter",
+      "Beside a climbing structure or jungle gym",
+      "Standing by a merry-go-round or spinner",
+      "A basketball, soccer ball, or football",
+      "A tennis racket or badminton racket",
+      "A baseball bat or tennis ball",
+      "A frisbee or sports cone",
+      "A basketball hoop or backboard",
+      "A soccer goal or net",
+      "Home plate",
+      "A baseball base or home plate",
+      "A volleyball net or tetherball pole"
+    ];
+
+    const PHOTO_WINDOW_SECONDS = 12;
+
+    const findMinutesRange = document.getElementById("findMinutesRange");
+    const findMinutesInput = document.getElementById("findMinutesInput");
+    const findMinutesPreview = document.getElementById("findMinutesPreview");
+    const startBtn = document.getElementById("startBtn");
+    const snapBtn = document.getElementById("snapBtn");
+    const rerollBtn = document.getElementById("rerollBtn");
+    const targetItemEl = document.getElementById("targetItem");
+    const timeLeftEl = document.getElementById("timeLeft");
+    const photoTimeLeftEl = document.getElementById("photoTimeLeft");
+    const photoOverlayEl = document.getElementById("photoOverlay");
+    const scoreEl = document.getElementById("score");
+    const hunterDistLabel = document.getElementById("hunterDistLabel");
+    const hunterBar = document.getElementById("hunterBar");
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const preview = document.getElementById("preview");
+    const placeholder = document.getElementById("placeholder");
+    const statusBox = document.getElementById("statusBox");
+
+    let score = 0;
+    let totalFindSeconds = 60;
+    let timeLeft = 60;
+    let photoTimeLeft = PHOTO_WINDOW_SECONDS;
+    let hunterDistance = 100;
+    let currentItem = "";
+    let timerId = null;
+    let stream = null;
+    let active = false;
+
+    function clampMinutes(val) {
+      const parsed = parseInt(val, 10);
+      if (Number.isNaN(parsed)) return 1;
+      return Math.min(60, Math.max(1, parsed));
+    }
+
+    function formatClock(seconds) {
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+
+    function syncFindMinutes(rawValue) {
+      const mins = clampMinutes(rawValue);
+      findMinutesRange.value = mins;
+      findMinutesInput.value = mins;
+      totalFindSeconds = mins * 60;
+      findMinutesPreview.textContent = `${mins} ${mins === 1 ? "min" : "mins"} (${totalFindSeconds}s)`;
+      if (!active) {
+        timeLeft = totalFindSeconds;
+        timeLeftEl.textContent = formatClock(timeLeft);
+      }
+    }
+
+    function pickRandomItem(exclude) {
+      const choices = ITEMS.filter((item) => item !== exclude);
+      return choices[Math.floor(Math.random() * choices.length)];
+    }
+
+    async function enableCamera() {
+      if (stream) {
+        video.style.display = "block";
+        preview.style.display = "none";
+        placeholder.style.display = "none";
+        return true;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false
+        });
+        video.srcObject = stream;
+        video.style.display = "block";
+        preview.style.display = "none";
+        placeholder.style.display = "none";
+        return true;
+      } catch (err) {
+        placeholder.style.display = "block";
+        placeholder.textContent =
+          "Camera unavailable or blocked. You can still play and click Take Photo to test!";
+        return false;
+      }
+    }
+
+    function stopTimers() {
+      clearInterval(timerId);
+      timerId = null;
+    }
+
+    function updatePhotoTimerUI() {
+      photoTimeLeftEl.textContent = `${photoTimeLeft}s`;
+      photoOverlayEl.textContent = `Snap in ${photoTimeLeft}s`;
+      photoOverlayEl.style.display = active ? "block" : "none";
+    }
+
+    function updateHunterUI() {
+      hunterBar.style.width = `${Math.max(0, hunterDistance)}%`;
+      if (hunterDistance > 60) {
+        hunterDistLabel.textContent = `${Math.round(hunterDistance)}m away`;
+      } else if (hunterDistance > 25) {
+        hunterDistLabel.textContent = `Closing in! (${Math.round(hunterDistance)}m)`;
+      } else {
+        hunterDistLabel.textContent = `Right behind you! (${Math.round(hunterDistance)}m)`;
+      }
+    }
+
+    function endRound(won, message) {
+      active = false;
+      stopTimers();
+      photoOverlayEl.style.display = "none";
+      snapBtn.disabled = true;
+      rerollBtn.disabled = true;
+      startBtn.disabled = false;
+      findMinutesRange.disabled = false;
+      findMinutesInput.disabled = false;
+      startBtn.textContent = "Play Again";
+
+      statusBox.className = `status ${won ? "win" : "lose"}`;
+      statusBox.textContent = message;
+    }
+
+    async function startRound() {
+      stopTimers();
+      syncFindMinutes(findMinutesInput.value);
+      active = true;
+      timeLeft = totalFindSeconds;
+      photoTimeLeft = PHOTO_WINDOW_SECONDS;
+      hunterDistance = 100;
+      currentItem = pickRandomItem(currentItem);
+
+      targetItemEl.textContent = currentItem;
+      timeLeftEl.textContent = formatClock(timeLeft);
+      statusBox.className = "status";
+      statusBox.style.display = "none";
+
+      startBtn.disabled = true;
+      findMinutesRange.disabled = true;
+      findMinutesInput.disabled = true;
+      snapBtn.disabled = false;
+      rerollBtn.disabled = false;
+      updatePhotoTimerUI();
+      updateHunterUI();
+
+      await enableCamera();
+
+      const baseDropPerSecond = 88 / Math.max(15, totalFindSeconds);
+
+      timerId = setInterval(() => {
+        if (!active) return;
+        timeLeft -= 1;
+        photoTimeLeft -= 1;
+
+        const urgencyMultiplier = timeLeft <= Math.min(15, totalFindSeconds * 0.2) ? 1.5 : 1.0;
+        hunterDistance -= baseDropPerSecond * urgencyMultiplier;
+
+        timeLeftEl.textContent = formatClock(Math.max(0, timeLeft));
+        updatePhotoTimerUI();
+        updateHunterUI();
+
+        if (hunterDistance <= 0) {
+          endRound(false, "The hunter tagged you! Better luck next round.");
+        } else if (photoTimeLeft <= 0) {
+          endRound(false, `Photo timer ran out! You didn't snap "${currentItem}" in time.`);
+        } else if (timeLeft <= 0) {
+          endRound(false, "Find timer ran out! You didn't get the photo in time.");
+        }
+      }, 1000);
+    }
+
+    function takePhoto() {
+      if (!active) return;
+
+      if (stream && video.videoWidth > 0) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        preview.src = canvas.toDataURL("image/png");
+        preview.style.display = "block";
+        video.style.display = "none";
+      }
+
+      const bonus = Math.max(1, Math.ceil(photoTimeLeft / 4));
+      score += bonus;
+      scoreEl.textContent = score;
+
+      endRound(
+        true,
+        `Escaped! You captured "${currentItem}" and earned +${bonus} pts.`
+      );
+    }
+
+    function rerollItem() {
+      if (!active) return;
+      score = Math.max(0, score - 1);
+      scoreEl.textContent = score;
+      currentItem = pickRandomItem(currentItem);
+      photoTimeLeft = PHOTO_WINDOW_SECONDS;
+      targetItemEl.textContent = currentItem;
+      updatePhotoTimerUI();
+    }
+
+    findMinutesRange.addEventListener("input", (e) => syncFindMinutes(e.target.value));
+    findMinutesInput.addEventListener("change", (e) => syncFindMinutes(e.target.value));
+    startBtn.addEventListener("click", startRound);
+    snapBtn.addEventListener("click", takePhoto);
+    rerollBtn.addEventListener("click", rerollItem);
+
+    syncFindMinutes(1);
+  </script>
+</body>
+</html>'
