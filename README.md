@@ -1,5 +1,5 @@
 # Photo Manhunt (multiplayer)
-
+### this is vibecoded (im sorry) and made for js me and my friends. you can use if you'd like but just know that
 ## Run
     npm install
     npm start          # http://localhost:3000
