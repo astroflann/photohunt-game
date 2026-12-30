@@ -6,6 +6,7 @@ const { WebSocketServer } = require("ws");
 
 const PORT = process.env.PORT || 3000;
 const PHOTO_MS = 12000;
+const REVIEW_MS = 30000; // photo counts if the host has not rejected it by then
 
 const ITEMS = [
   "Basketball Hoop",
@@ -135,7 +136,9 @@ function view(room, me, now) {
     }
     players.push(o);
   }
+  const head = playing && me.id === room.hostId ? queue(room)[0] : null;
   return {
+    review: head ? { id: head.id, name: head.name, item: head.item, thumb: head.review.thumb, left: Math.max(0, Math.ceil((head.review.by - now) / 1000)) } : null,
     type: "state", code: room.code, you: me.id, host: room.hostId, state: room.state,
     settings: room.settings, players, result: room.result,
     timeLeft: playing ? Math.max(0, Math.ceil((room.endAt - now) / 1000)) : null,
@@ -144,15 +147,37 @@ function view(room, me, now) {
     item: me.item, photoLeft: me.photoBy ? Math.max(0, Math.ceil((me.photoBy - now) / 1000)) : null,
   };
 }
+// Photos waiting for the host, oldest first. Only the oldest is under review.
+const queue = (room) => [...room.players.values()].filter((p) => p.status === "review").sort((a, b) => a.review.at - b.review.at);
+function nextReview(room) {
+  const head = queue(room)[0];
+  if (head) head.review.by ||= Date.now() + REVIEW_MS;
+}
+function decide(room, p, ok) {
+  const { points, thumb } = p.review;
+  p.review = null;
+  if (!ok) {
+    p.status = "active";
+    send(p, { type: "event", text: "The host rejected your photo. Try again." });
+  } else {
+    const photo = room.settings.mode === "photo";
+    p.score += points; p.status = photo ? "winner" : "safe";
+    all(room, { type: "event", text: `${p.name} ${photo ? "wins" : "is safe"} with "${p.item}" (+${points})`, thumb });
+    if (photo) return finish(room, `${p.name} got the first approved photo and wins!`);
+  }
+  nextReview(room);
+  checkEnd(room, Date.now());
+}
 const broadcast = (room) => { const now = Date.now(); room.players.forEach((p) => send(p, view(room, p, now))); };
 
 function finish(room, result) {
   room.state = "over";
   room.result = result;
-  room.players.forEach((p) => { p.photoBy = null; p.pos = p.ping = null; });
+  room.players.forEach((p) => { p.photoBy = p.review = null; p.pos = p.ping = null; });
 }
 
 function checkEnd(room, now) {
+  if (room.state !== "playing" || queue(room).length) return; // wait for the host
   const list = [...room.players.values()];
   const active = list.filter((p) => p.role === "runner" && p.status === "active");
   if (room.settings.mode === "photo") {
@@ -183,6 +208,8 @@ function tick() {
       // also fill in a first ping for anyone whose GPS arrived late
       if (now >= room.huntAt && (due || !r.ping)) r.ping = r.pos;
     }
+    const head = queue(room)[0];
+    if (head && now >= head.review.by) decide(room, head, true);
     checkEnd(room, now);
     broadcast(room);
   }
@@ -193,7 +220,7 @@ const handlers = {
     if (me.id === room.hostId && room.state === "lobby" && ["classic", "photo"].includes(m.mode)) room.settings.mode = m.mode;
   },
   tagged(room, me) {
-    if (room.state !== "playing" || room.settings.mode !== "classic" || Date.now() < room.huntAt) return;
+    if (room.state !== "playing" || room.settings.mode !== "classic" || Date.now() < room.huntAt || Date.now() >= room.endAt) return;
     if (me.role !== "runner" || me.status !== "active") return;
     me.status = "tagged"; me.photoBy = null; me.ping = null;
     all(room, { type: "event", text: `${me.name} was tagged and is out.` });
@@ -215,7 +242,7 @@ const handlers = {
     Object.assign(room, { state: "playing", result: null, huntAt: now + room.settings.headStart * 1000 });
     room.endAt = now + room.settings.minutes * 60000;
     room.pingAt = room.huntAt;
-    list.forEach((p) => Object.assign(p, { status: "active", photoBy: null, ping: null, item: p.role === "runner" ? pick(p.item) : null }));
+    list.forEach((p) => Object.assign(p, { status: "active", photoBy: null, review: null, ping: null, item: p.role === "runner" ? pick(p.item) : null }));
   },
   pos(room, me, m) {
     if (room.state !== "playing") return false;
@@ -224,7 +251,7 @@ const handlers = {
     return false; // the next tick broadcasts it
   },
   found(room, me) {
-    if (room.state === "playing" && me.role === "runner" && me.status === "active" && !me.photoBy)
+    if (room.state === "playing" && Date.now() < room.endAt && me.role === "runner" && me.status === "active" && !me.photoBy)
       me.photoBy = Date.now() + PHOTO_MS;
   },
   reroll(room, me) {
@@ -232,15 +259,18 @@ const handlers = {
     me.item = pick(me.item); me.photoBy = null; me.score = Math.max(0, me.score - 1);
   },
   photo(room, me, m) {
+    const now = Date.now();
     if (room.state !== "playing" || me.status !== "active" || !me.photoBy) return;
-    // taken = ms left when the shutter was pressed; the AI check may finish later
-    const left = clamp(m.left, 0, PHOTO_MS, 0);
-    const thumb = typeof m.thumb === "string" && m.thumb.startsWith("data:image/jpeg;base64,") ? m.thumb : null;
-    const points = Math.max(1, Math.ceil(left / 4000));
-    me.score += points; me.status = room.settings.mode === "photo" ? "winner" : "safe"; me.photoBy = null;
-    all(room, { type: "event", text: `${me.name} ${me.status === "winner" ? "wins" : "is safe"} with "${me.item}" (+${points})`, thumb, ai: String(m.ai || "not checked").slice(0, 40) });
-    if (me.status === "winner") finish(room, `${me.name} got the first photo and wins!`);
-    else checkEnd(room, Date.now());
+    const left = me.photoBy - now;
+    if (left < -1000 || now > room.endAt + 1000) return;
+    if (typeof m.thumb !== "string" || !m.thumb.startsWith("data:image/jpeg;base64,")) return;
+    me.review = { thumb: m.thumb, points: Math.max(1, Math.ceil(left / 4000)), at: now, by: 0 };
+    me.status = "review"; me.photoBy = null;
+    nextReview(room);
+  },
+  review(room, me, m) {
+    const head = room.state === "playing" && me.id === room.hostId && queue(room)[0];
+    if (head && head.id === m.id) decide(room, head, m.ok === true);
   },
   again(room, me) {
     if (me.id !== room.hostId || room.state !== "over") return;
@@ -251,7 +281,7 @@ const handlers = {
     room.players.delete(me.id);
     if (room.hostId === me.id) room.hostId = room.players.keys().next().value;
     if (!room.players.size) rooms.delete(room.code);
-    else if (room.state === "playing") checkEnd(room, Date.now());
+    else if (room.state === "playing") { nextReview(room); checkEnd(room, Date.now()); }
   },
 };
 
