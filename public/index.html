@@ -30,7 +30,7 @@
 </head>
 <body>
 <div class="app">
-  <h1>Photo Manhunt <small>v0.3</small></h1>
+  <h1>Photo Manhunt <small>v0.4</small></h1>
   <div id="msg"></div>
 
   <section id="home">
@@ -38,18 +38,19 @@
     <input id="code" maxlength="6" placeholder="Lobby code (to join)" autocapitalize="characters">
     <div class="row"><button id="create">Create lobby</button><button id="join" class="alt">Join</button></div>
     <small>During a round your location is shared with your lobby. In Classic, hunters see runners' locations at intervals the host sets; runners never see hunters. Only give the code to people you know. Stay out of the road and off private property.</small>
+   <small>ⓘ This is mostly vibecoded (meaning made with AI), and meant to be something for me (astroflann) and my friends to play. Thank you if you use it, and while I did do some work, AI did most. Sorry in advance.</small>
   </section>
 
   <section id="lobby" class="hide">
     <div class="box">Lobby code<div id="lobbyCode" style="font-size:2rem;font-weight:800;letter-spacing:4px"></div></div>
     <div class="box" id="modeName"></div>
-    <div class="row" id="roles"><button data-role="runner">I'm a runner</button><button data-role="hunter" class="alt">I'm a hunter</button></div>
+    <div class="row" id="roles"><button data-role="runner">Runner</button><button data-role="hunter" class="alt">Hunter</button></div>
     <div id="hostBox">
       <label>Game mode<select id="mode"><option value="classic">Classic</option><option value="photo">First Photo Wins</option></select></label>
       <label>Round length (minutes)<input id="minutes" type="number" min="1" max="60" value="10"></label>
       <div id="classicSettings">
         <label>Runner head start (seconds)<input id="headStart" type="number" min="0" max="300" value="60"></label>
-        <label>Hunters see new runner locations every (seconds)<input id="ping" type="number" min="5" max="600" value="30"></label>
+        <label>Runner Ping Interval (seconds)<input id="ping" type="number" min="5" max="600" value="30"></label>
       </div>
       <div class="row"><button id="start">Start round</button></div>
     </div>
