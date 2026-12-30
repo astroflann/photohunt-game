@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Manhunt</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { box-sizing:border-box; font-family:system-ui,sans-serif }
+  body { margin:0; background:#0f172a; color:#f8fafc; padding:12px }
+  .app { max-width:540px; margin:auto; background:#1e293b; border-radius:16px; padding:18px }
+  h1 { margin:0 0 8px; font-size:1.5rem }
+  .hide { display:none !important }
+  input,button { padding:12px; border-radius:10px; border:1px solid #475569; font-size:1rem }
+  input { background:#0f172a; color:#f8fafc; width:100%; margin-bottom:8px }
+  button { background:#38bdf8; color:#082f49; font-weight:700; border:0; flex:1; cursor:pointer }
+  button.alt { background:#334155; color:#f8fafc }
+  .row { display:flex; gap:8px; margin:8px 0; flex-wrap:wrap }
+  .box { background:#0f172a; border-radius:12px; padding:12px; margin:10px 0; text-align:center }
+  #item { font-size:1.4rem; font-weight:800; color:#38bdf8 }
+  #map { height:300px; border-radius:12px; margin:10px 0 }
+  video,#thumb { width:100%; border-radius:12px }
+  #msg { color:#f59e0b; min-height:1.3em; font-weight:600 }
+  ul { padding-left:18px }
+  small { color:#94a3b8 }
+  label { display:block; font-size:.85rem; margin-top:6px }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Photo Manhunt</h1>
+  <div id="msg"></div>
+
+  <section id="home">
+    <input id="name" maxlength="20" placeholder="Your name">
+    <input id="code" maxlength="6" placeholder="Lobby code (to join)" autocapitalize="characters">
+    <div class="row"><button id="create">Create lobby</button><button id="join" class="alt">Join</button></div>
+    <small>During a round your location is shared with your lobby. Runners see hunters live; hunters see runners every 30s. Only give the code to people you know. Stay out of the road and off private property.</small>
+  </section>
+
+  <section id="lobby" class="hide">
+    <div class="box">Lobby code<div id="lobbyCode" style="font-size:2rem;font-weight:800;letter-spacing:4px"></div></div>
+    <div class="row"><button data-role="runner">I'm a runner</button><button data-role="hunter" class="alt">I'm a hunter</button></div>
+    <div id="hostBox">
+      <label>Round length (minutes)<input id="minutes" type="number" min="1" max="60" value="10"></label>
+      <label>Runner head start (seconds)<input id="headStart" type="number" min="0" max="300" value="60"></label>
+      <label>Tag radius (meters)<input id="radius" type="number" min="5" max="40" value="15"></label>
+      <div class="row"><button id="start">Start round</button></div>
+    </div>
+  </section>
+
+  <section id="game" class="hide">
+    <div class="box"><div id="clock"></div><div id="hunter"></div></div>
+    <div id="runnerBox">
+      <div class="box">Find and photograph<div id="item"></div></div>
+      <video id="video" autoplay playsinline muted class="hide"></video>
+      <div class="row">
+        <button id="found">I found it (12s to snap)</button>
+        <button id="snap" class="hide">Take photo</button>
+        <button id="reroll" class="alt">New item (-1)</button>
+      </div>
+      <label><input type="checkbox" id="useAI" checked style="width:auto"> AI photo check</label>
+      <small id="aiStatus"></small>
+    </div>
+    <div id="map"></div>
+  </section>
+
+  <div id="over" class="box hide"><b id="result"></b><div class="row"><button id="again">Back to lobby</button></div></div>
+  <ul id="players"></ul>
+  <img id="thumb" class="hide" alt="Latest escape photo">
+  <div class="row"><button id="leave" class="alt hide">Leave lobby</button></div>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const show = (id, on) => $(id).classList.toggle("hide", !on);
+let ws, session = JSON.parse(sessionStorage.getItem("manhunt") || "null"), pending = null;
+let state = null, watchId = null, fix = null, stream = null, map = null, markers = {}, centered = false, wake = null;
+const say = (t) => ($("msg").textContent = t);
+const send = (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m));
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`);
+  ws.onopen = () => { say(""); if (session) send({ type: "rejoin", ...session }); else if (pending) send(pending); pending = null; };
+  ws.onclose = () => { say("Reconnecting..."); setTimeout(connect, 2000); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "joined") { session = { code: m.code, id: m.id, token: m.token }; sessionStorage.setItem("manhunt", JSON.stringify(session)); }
+    if (m.type === "error") { if (m.fatal) reset(); say(m.text); }
+    if (m.type === "event") {
+      say(m.text + (m.ai ? ` [AI: ${m.ai}]` : ""));
+      if (m.thumb) { $("thumb").src = m.thumb; show("thumb", true); }
+    }
+    if (m.type === "state") render(m);
+  };
+}
+
+function reset() {
+  session = null; state = null; sessionStorage.removeItem("manhunt");
+  stopSensors();
+  ["lobby", "game", "over", "leave", "thumb"].forEach((i) => show(i, false));
+  show("home", true); $("players").replaceChildren(); say("");
+}
+
+function startGPS() {
+  if (watchId !== null) return;
+  if (!navigator.geolocation) return say("This browser has no GPS support.");
+  watchId = navigator.geolocation.watchPosition(
+    (p) => { fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() }; },
+    (e) => say(`Location problem: ${e.message}`),
+    { enableHighAccuracy: true, maximumAge: 0 });
+  navigator.wakeLock?.request("screen").then((w) => (wake = w)).catch(() => {});
+}
+function stopSensors() {
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; fix = null; centered = false; wake?.release(); wake = null;
+  stopCamera();
+}
+// Resend the last fix so someone standing still doesn't look stale.
+setInterval(() => { if (fix && state?.state === "playing") send({ type: "pos", ...fix, age: Date.now() - fix.at }); }, 2000);
+
+async function startCamera() {
+  if (stream) return;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    $("video").srcObject = stream; show("video", true);
+  } catch { say("Camera unavailable or blocked. Allow it, then tap I found it again."); }
+}
+function stopCamera() { stream?.getTracks().forEach((t) => t.stop()); stream = null; show("video", false); }
+
+// AI check: CLIP runs on the phone and compares the target with decoy labels.
+const DECOYS = ["a person's face", "the inside of a room", "a blank wall", "bare ground", "an empty sky", "a computer screen", "a blurry dark photo", "a random object"];
+let model = null, ready = null;
+function loadModel() {
+  if (model) return model;
+  $("aiStatus").textContent = "Loading AI model (large first download)...";
+  model = import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6")
+    .then((t) => t.pipeline("zero-shot-image-classification", "Xenova/clip-vit-base-patch32", { dtype: "q8" }))
+    .then((p) => { $("aiStatus").textContent = "AI ready"; return (ready = p); })
+    .catch(() => { $("aiStatus").textContent = "AI could not load; photos are accepted unchecked."; return null; });
+  return model;
+}
+async function judge(url, item) {
+  if (!$("useAI").checked) return { ok: true, note: "off" };
+  loadModel();
+  if (!ready) return { ok: true, note: "not checked" };
+  const target = `a photo of ${item.toLowerCase()}`;
+  const scores = await ready(url, [target, ...DECOYS.map((d) => `a photo of ${d}`)], { hypothesis_template: "{}" });
+  const score = scores.find((s) => s.label === target).score;
+  return { ok: scores[0].label === target && score >= 0.35, note: `match ${Math.round(score * 100)}%` };
+}
+
+let judging = false, deadline = 0;
+async function snap() {
+  const v = $("video");
+  if (judging || !v.videoWidth) return;
+  judging = true;
+  try {
+    const left = Math.max(0, deadline - Date.now());
+    const c = document.createElement("canvas");
+    c.width = 480; c.height = Math.round(480 * v.videoHeight / v.videoWidth);
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+    const url = c.toDataURL("image/jpeg", 0.7);
+    const item = state.item;
+    say("Checking photo...");
+    const r = await judge(url, item);
+    if (state?.item !== item) return;
+    if (r.ok) send({ type: "photo", thumb: url, ai: r.note, left });
+    else say(`AI says that isn't it (${r.note}). Try again.`);
+  } catch { say("Photo check failed. Turn off AI check or retry."); }
+  finally { judging = false; }
+}
+
+function drawMap(s) {
+  if (!window.L) return say("Map could not load.");
+  if (!map) {
+    map = L.map("map").setView([39, -98], 4);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+  }
+  map.invalidateSize();
+  const seen = new Set();
+  for (const p of s.players) {
+    if (!p.pos) continue;
+    seen.add(p.id);
+    const color = p.id === s.you ? "#22c55e" : p.role === "hunter" ? "#ef4444" : "#38bdf8";
+    markers[p.id] ||= L.circleMarker([0, 0], { radius: 9, fillOpacity: 0.9 }).bindTooltip("", { permanent: true });
+    const label = document.createElement("span"); label.textContent = p.name;
+    markers[p.id].setLatLng([p.pos.lat, p.pos.lon]).setStyle({ color }).setTooltipContent(label).addTo(map);
+    if (p.id === s.you && !centered) { map.setView([p.pos.lat, p.pos.lon], 17); centered = true; }
+  }
+  for (const id in markers) if (!seen.has(id)) { markers[id].remove(); delete markers[id]; }
+}
+
+function render(s) {
+  const prev = state?.state;
+  state = s;
+  const me = s.players.find((p) => p.id === s.you);
+  const playing = s.state === "playing", runner = me.role === "runner", live = runner && me.status === "active";
+  show("home", false); show("leave", true);
+  show("lobby", s.state === "lobby"); show("game", playing); show("over", s.state === "over");
+  $("lobbyCode").textContent = s.code;
+  show("hostBox", s.host === s.you); show("again", s.host === s.you);
+  document.querySelectorAll("[data-role]").forEach((b) => b.classList.toggle("alt", b.dataset.role !== me.role));
+  $("players").replaceChildren(...s.players.map((p) => {
+    const li = document.createElement("li");
+    li.textContent = `${p.name}: ${p.role}, ${p.score} pts${p.status !== "active" ? `, ${p.status}` : ""}${p.online ? "" : " (offline)"}`;
+    return li;
+  }));
+  $("result").textContent = s.result || "";
+  if (!playing) return stopSensors();
+  if (prev !== "playing") { say(""); show("thumb", false); if (runner && $("useAI").checked) loadModel(); }
+  startGPS();
+  const t = `${Math.floor(s.timeLeft / 60)}:${String(s.timeLeft % 60).padStart(2, "0")}`;
+  $("clock").textContent = s.headStart ? `${t} left. Hunt starts in ${s.headStart}s` : `${t} left`;
+  $("hunter").textContent = !runner ? `Next runner ping in ${s.nextPing}s`
+    : me.status !== "active" ? `You ${me.status}!`
+    : s.nearest === null ? "Waiting for GPS..."
+    : `Nearest hunter: ${Math.round(s.nearest)} m${s.nearest < 40 ? " - RUN!" : ""}`;
+  if (fix?.acc > 40) $("hunter").textContent += " (weak GPS)";
+  if (live && s.nearest !== null && s.nearest < 40) navigator.vibrate?.(200);
+  show("runnerBox", runner);
+  $("item").textContent = s.item || "";
+  if (s.photoLeft !== null) deadline = Date.now() + s.photoLeft * 1000;
+  show("found", live && s.photoLeft === null); show("snap", live && s.photoLeft !== null); show("reroll", live);
+  $("snap").textContent = `Take photo (${s.photoLeft}s)`;
+  if (!live) stopCamera();
+  drawMap(s);
+}
+
+function enter(type) {
+  say("");
+  const msg = { type, name: $("name").value.trim() || "Player", code: $("code").value.trim() };
+  if (ws.readyState === 1) send(msg); else pending = msg;
+}
+$("create").onclick = () => enter("create");
+$("join").onclick = () => enter("join");
+document.querySelectorAll("[data-role]").forEach((b) => (b.onclick = () => send({ type: "role", role: b.dataset.role })));
+$("start").onclick = () => send({ type: "start", settings: { minutes: +$("minutes").value, headStart: +$("headStart").value, radius: +$("radius").value } });
+$("found").onclick = async () => { await startCamera(); if (stream) send({ type: "found" }); };
+$("snap").onclick = snap;
+$("reroll").onclick = () => send({ type: "reroll" });
+$("again").onclick = () => send({ type: "again" });
+$("leave").onclick = () => { send({ type: "leave" }); reset(); };
+connect();
+</script>
+</body>
+</html>
