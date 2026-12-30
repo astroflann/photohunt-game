@@ -25,20 +25,21 @@
   #msg { color:#f59e0b; min-height:1.3em; font-weight:600 }
   ul { padding-left:18px }
   small { color:#94a3b8 }
+  .note { color:#94a3b8; font-size:.85rem; background:#0f172a; border-radius:12px; padding:12px; margin:10px 0 }
   label { display:block; font-size:.85rem; margin-top:6px }
 </style>
 </head>
 <body>
 <div class="app">
-  <h1>Photo Manhunt <small>v0.4</small></h1>
+  <h1>Photo Manhunt <small>v0.5</small></h1>
   <div id="msg"></div>
 
   <section id="home">
     <input id="name" maxlength="20" placeholder="Your name">
     <input id="code" maxlength="6" placeholder="Lobby code (to join)" autocapitalize="characters">
     <div class="row"><button id="create">Create lobby</button><button id="join" class="alt">Join</button></div>
-    <small>During a round your location is shared with your lobby. In Classic, hunters see runners' locations at intervals the host sets; runners never see hunters. Only give the code to people you know. Stay out of the road and off private property.</small>
-   <small>ⓘ This is mostly vibecoded (meaning made with AI), and meant to be something for me (astroflann) and my friends to play. Thank you if you use it, and while I did do some work, AI did most. Sorry in advance.</small>
+    <p class="note">During a round your location is shared with your lobby. In Classic, hunters see runners' locations at intervals the host sets; runners never see hunters. Only give the code to people you know. Stay out of the road and off private property.</p>
+    <p class="note">ⓘ This is mostly vibecoded (meaning made with AI), and meant to be something for me (astroflann) and my friends to play. Thank you if you use it, and while I did do some work, AI did most. Sorry in advance.</p>
   </section>
 
   <section id="lobby" class="hide">
@@ -57,6 +58,11 @@
   </section>
 
   <section id="game" class="hide">
+    <div id="review" class="box hide">
+      <div id="reviewText"></div>
+      <img id="reviewImg" alt="Photo to check" style="width:100%;border-radius:12px;margin-top:8px">
+      <div class="row"><button id="approve">Approve</button><button id="reject" style="background:#ef4444;color:#fff">Reject</button></div>
+    </div>
     <div class="box"><div id="clock"></div><div id="hunter"></div></div>
     <div id="runnerBox">
       <div class="box">Find and photograph<div id="item"></div></div>
@@ -67,8 +73,6 @@
         <button id="reroll" class="alt">New item (-1)</button>
       </div>
       <div class="row"><button id="tagged" style="background:#ef4444;color:#fff">I got tagged</button></div>
-      <label><input type="checkbox" id="useAI" checked style="width:auto"> AI photo check</label>
-      <small id="aiStatus"></small>
     </div>
     <div id="map"></div>
   </section>
@@ -96,7 +100,7 @@ function connect() {
     if (m.type === "joined") { session = { code: m.code, id: m.id, token: m.token }; sessionStorage.setItem("manhunt", JSON.stringify(session)); }
     if (m.type === "error") { if (m.fatal) reset(); say(m.text); }
     if (m.type === "event") {
-      say(m.text + (m.ai ? ` [AI: ${m.ai}]` : ""));
+      say(m.text);
       if (m.thumb) { $("thumb").src = m.thumb; show("thumb", true); }
     }
     if (m.type === "state") render(m);
@@ -136,47 +140,13 @@ async function startCamera() {
 }
 function stopCamera() { stream?.getTracks().forEach((t) => t.stop()); stream = null; show("video", false); }
 
-// AI check: CLIP runs on the phone and compares the target with decoy labels.
-const DECOYS = ["a person's face", "the inside of a room", "a blank wall", "bare ground", "an empty sky", "a computer screen", "a blurry dark photo", "a random object"];
-let model = null, ready = null;
-function loadModel() {
-  if (model) return model;
-  $("aiStatus").textContent = "Loading AI model (large first download)...";
-  model = import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6")
-    .then((t) => t.pipeline("zero-shot-image-classification", "Xenova/clip-vit-base-patch32", { dtype: "q8" }))
-    .then((p) => { $("aiStatus").textContent = "AI ready"; return (ready = p); })
-    .catch(() => { $("aiStatus").textContent = "AI could not load; photos are accepted unchecked."; return null; });
-  return model;
-}
-async function judge(url, item) {
-  if (!$("useAI").checked) return { ok: true, note: "off" };
-  loadModel();
-  if (!ready) return { ok: true, note: "not checked" };
-  const target = `a photo of ${item.toLowerCase()}`;
-  const scores = await ready(url, [target, ...DECOYS.map((d) => `a photo of ${d}`)], { hypothesis_template: "{}" });
-  const score = scores.find((s) => s.label === target).score;
-  return { ok: scores[0].label === target && score >= 0.35, note: `match ${Math.round(score * 100)}%` };
-}
-
-let judging = false, deadline = 0;
-async function snap() {
+function snap() {
   const v = $("video");
-  if (judging || !v.videoWidth) return;
-  judging = true;
-  try {
-    const left = Math.max(0, deadline - Date.now());
-    const c = document.createElement("canvas");
-    c.width = 480; c.height = Math.round(480 * v.videoHeight / v.videoWidth);
-    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-    const url = c.toDataURL("image/jpeg", 0.7);
-    const item = state.item;
-    say("Checking photo...");
-    const r = await judge(url, item);
-    if (state?.item !== item) return;
-    if (r.ok) send({ type: "photo", thumb: url, ai: r.note, left });
-    else say(`AI says that isn't it (${r.note}). Try again.`);
-  } catch { say("Photo check failed. Turn off AI check or retry."); }
-  finally { judging = false; }
+  if (!v.videoWidth) return;
+  const c = document.createElement("canvas");
+  c.width = 480; c.height = Math.round(480 * v.videoHeight / v.videoWidth);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  send({ type: "photo", thumb: c.toDataURL("image/jpeg", 0.7) });
 }
 
 function drawMap(s) {
@@ -219,7 +189,7 @@ function render(s) {
   }));
   $("result").textContent = s.result || "";
   if (!playing) return stopSensors();
-  if (prev !== "playing") { say(""); show("thumb", false); if (runner && $("useAI").checked) loadModel(); }
+  if (prev !== "playing") { say(""); show("thumb", false); }
   startGPS();
   const t = `${Math.floor(s.timeLeft / 60)}:${String(s.timeLeft % 60).padStart(2, "0")}`;
   $("clock").textContent = s.headStart ? `${t} left. Hunt starts in ${s.headStart}s` : `${t} left`;
@@ -227,10 +197,17 @@ function render(s) {
     : !runner ? `Next runner location update in ${s.nextPing}s`
     : me.status === "active" ? "Get your photo before you're tagged."
     : me.status === "safe" ? "You're safe!" : "You're out.";
+  if (me.status === "review") $("hunter").textContent = "Waiting for the host to check your photo...";
+  const r = s.review;
+  show("review", !!r);
+  if (r) {
+    if ($("review").dataset.id !== r.id + r.thumb.length) { navigator.vibrate?.(200); $("review").dataset.id = r.id + r.thumb.length; }
+    $("reviewText").textContent = `${r.name}'s photo of "${r.item}". Auto-approves in ${r.left}s.`;
+    if ($("reviewImg").src !== r.thumb) $("reviewImg").src = r.thumb;
+  } else delete $("review").dataset.id;
   if (fix?.acc > 40) $("hunter").textContent += " (weak GPS)";
   show("runnerBox", runner);
   $("item").textContent = s.item || "";
-  if (s.photoLeft !== null) deadline = Date.now() + s.photoLeft * 1000;
   show("found", live && s.photoLeft === null); show("snap", live && s.photoLeft !== null); show("reroll", live);
   show("tagged", live && classic && !s.headStart);
   $("snap").textContent = `Take photo (${s.photoLeft}s)`;
@@ -251,6 +228,9 @@ $("tagged").onclick = () => { if (confirm("Were you tagged? You will be out for 
 $("start").onclick = () => send({ type: "start", settings: { minutes: +$("minutes").value, headStart: +$("headStart").value, ping: +$("ping").value } });
 $("found").onclick = async () => { await startCamera(); if (stream) send({ type: "found" }); };
 $("snap").onclick = snap;
+const review = (ok) => { if (state?.review) send({ type: "review", id: state.review.id, ok }); };
+$("approve").onclick = () => review(true);
+$("reject").onclick = () => review(false);
 $("reroll").onclick = () => send({ type: "reroll" });
 $("again").onclick = () => send({ type: "again" });
 $("leave").onclick = () => { send({ type: "leave" }); reset(); };
